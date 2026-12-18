@@ -8,6 +8,20 @@ const app = express();
 app.use(cors({ origin: process.env.ALLOWED_ORIGIN || '*' }));
 app.use(express.json());
 
+// Render ставит перед приложением свои прокси и только ДОПИСЫВАЕТ адрес в
+// X-Forwarded-For, не очищая то, что прислал клиент. Поэтому доверяем строго
+// заданному числу прокси (по умолчанию 2), иначе IP в лимите попыток ввода пароля
+// к лабораторным можно подделать. Если лимит срабатывает на всех сразу или не
+// срабатывает вовсе — подберите TRUST_PROXY (1, 2 или 3) в переменных Render.
+function parseTrustProxy(v) {
+  if (v === undefined || v === '') return 2;
+  if (/^\d+$/.test(v)) return Number(v);
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return v;
+}
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+
 const LANGS = ['ru', 'kk', 'en'];
 const LANG_NAMES = { ru: 'русском', kk: 'казахском', en: 'английском' };
 
@@ -476,11 +490,17 @@ app.get('/api/export', async (req, res) => {
   }
 });
 
+// Лабораторные работы по паролю (PDF из приватного репозитория GitHub), см. labs.js
+require('./labs')(app);
+
 app.get('/', (req, res) => {
   res.json({
     ok: true,
     service: 'ict-quiz-backend',
-    endpoints: ['GET /health', 'POST /api/generate-questions', 'POST /api/track-result', 'GET /api/stats', 'GET /api/export']
+    endpoints: [
+      'GET /health', 'POST /api/generate-questions', 'POST /api/track-result', 'GET /api/stats', 'GET /api/export',
+      'POST /api/labs/login', 'GET /api/labs', 'GET /api/labs/file'
+    ]
   });
 });
 
