@@ -55,10 +55,9 @@
   .sidebar-week{display:block;font-size:11.5px;font-weight:700;color:var(--accent-dark);}
   .sidebar-topic{display:block;font-size:12px;line-height:1.4;margin-top:1px;text-decoration:none;}
   .sidebar-item a.sidebar-topic{color:var(--accent-dark);text-decoration:underline;}
-  .sidebar-item a.sidebar-pending{color:var(--ink-soft);text-decoration:none;}
-  .sidebar-item a.sidebar-pending:hover{color:var(--ink);text-decoration:underline;}
   @media (max-width:820px){
-    .layout{flex-direction:column;}
+    .layout{flex-direction:column;align-items:stretch;}
+    .main{flex:none;max-width:none;width:100%;}
     .sidebar{position:static;width:100%;flex:none;}
   }
 
@@ -97,7 +96,7 @@
   .week-picker label{display:block;font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px;}
   .week-picker-row{display:flex;gap:8px;}
   .week-picker-row select{
-    flex:1;border:1px solid var(--border);border-radius:6px;padding:9px 10px;
+    flex:1;min-width:0;border:1px solid var(--border);border-radius:6px;padding:9px 10px;
     font-size:13.5px;font-family:inherit;background:var(--surface);color:var(--ink);
   }
   .week-picker-row button{
@@ -186,8 +185,6 @@
   .rec-topic{font-size:13px;font-weight:700;color:var(--accent-dark);margin-bottom:3px;}
   .rec-lab{font-size:13px;}
   .rec-lab a{color:var(--accent-dark);font-weight:700;text-decoration:underline;}
-  .rec-lab a.sidebar-pending{color:var(--ink-soft);font-weight:400;text-decoration:none;}
-  .rec-lab a.sidebar-pending:hover{color:var(--ink);text-decoration:underline;}
   .rec-empty{font-size:13.5px;color:var(--ink-soft);}
 
   .review-item{border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-bottom:10px;}
@@ -256,6 +253,38 @@
   .stats-row-name{flex:1;color:var(--ink);}
   .stats-row-val{color:var(--ink-soft);white-space:nowrap;}
   .stats-empty{font-size:13px;color:var(--ink-soft);padding:8px 0;}
+
+  /* Лабораторные по паролю */
+  a.lab-locked::after{content:" \1F512";font-size:.85em;display:inline-block;text-decoration:none;}
+  .modal-back{
+    position:fixed;inset:0;background:rgba(10,20,20,.55);z-index:50;
+    display:flex;align-items:center;justify-content:center;padding:16px;
+  }
+  .modal{
+    background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:12px;
+    width:100%;max-width:440px;max-height:90vh;overflow:auto;padding:22px;
+  }
+  .modal h3{margin:0 0 4px;font-size:16px;line-height:1.35;}
+  .modal-sub{font-size:12.5px;color:var(--ink-soft);margin-bottom:14px;}
+  .modal-sub:empty{display:none;}
+  .modal input[type=password]{
+    width:100%;border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:12px;
+    font-size:14px;font-family:inherit;background:var(--surface);color:var(--ink);
+  }
+  .modal-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px;}
+  .lab-btn{
+    display:inline-block;border:1px solid var(--border);background:var(--surface);color:var(--ink);
+    border-radius:6px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;
+    cursor:pointer;font-family:inherit;
+  }
+  .lab-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .lab-btn:disabled{opacity:.6;cursor:default;}
+  .lab-file{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;
+  }
+  .lab-file-name{font-size:13.5px;min-width:0;overflow-wrap:anywhere;flex:1 1 160px;}
+  .lab-file-btns{display:flex;gap:6px;flex:0 0 auto;}
 </style>
 </head>
 <body>
@@ -410,6 +439,42 @@
   </div>
 </div>
 
+<div class="modal-back hidden" id="lab-modal" role="dialog" aria-modal="true" aria-labelledby="lab-modal-title">
+  <div class="modal">
+    <h3 id="lab-modal-title"></h3>
+    <div class="modal-sub" id="lab-modal-sub"></div>
+
+    <div id="lab-pane-login" class="hidden">
+      <form id="lab-login-form" autocomplete="off">
+        <input type="password" id="lab-password" autocomplete="current-password" maxlength="200">
+        <div class="error-box hidden" id="lab-login-error" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="lab-btn" id="lab-cancel"></button>
+          <button type="submit" class="lab-btn primary" id="lab-submit"></button>
+        </div>
+      </form>
+    </div>
+
+    <div id="lab-pane-busy" class="hidden loading-box">
+      <div class="spinner"></div>
+      <div class="loading-text" id="lab-busy-text"></div>
+    </div>
+
+    <div id="lab-pane-files" class="hidden">
+      <div id="lab-files"></div>
+      <div class="modal-actions"><button type="button" class="lab-btn" id="lab-close"></button></div>
+    </div>
+
+    <div id="lab-pane-error" class="hidden">
+      <div class="error-box" id="lab-error-text" role="alert"></div>
+      <div class="modal-actions">
+        <button type="button" class="lab-btn" id="lab-close2"></button>
+        <button type="button" class="lab-btn primary" id="lab-retry"></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
   "use strict";
@@ -443,11 +508,11 @@
     15: { ru: "Перспективы развития ИКТ, стартапы", kk: "ААТ дамуының перспективалары, стартаптар", en: "Prospects for ICT development, startups" }
   };
 
-  // Ссылки на лабораторные работы по неделям — заполни после загрузки материалов:
-  // LAB_LINKS[номер_недели] = { title: "...", url: "https://..." }
-  // Пока не заполнено — везде стоит null, и панель/рекомендации показывают
-  // наведённую, но некликабельную ссылку-заглушку (курсор и подсказка есть,
-  // перехода нет), чтобы вёрстка не менялась после вставки реальных ссылок.
+  // Лабораторные работы открываются по паролю: PDF лежат в приватном репозитории,
+  // сервер проверяет пароль и отдаёт файл (см. labs.js). Имя файла начинается с
+  // номера недели. LAB_LINKS нужен, только если для какой-то недели надо дать
+  // обычную внешнюю ссылку: LAB_LINKS[номер_недели] = { title: "...", url: "https://..." }
+  // Пока везде null — клик по неделе открывает окно ввода пароля.
   var LAB_LINKS = {
     1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null,
     9: null, 10: null, 11: null, 12: null, 13: null, 14: null, 15: null
@@ -458,7 +523,24 @@
       pageTitle: "Тест уровня владения ИКТ",
       sidebarTitle: "Лабораторные работы",
       sidebarHint: "По неделям курса",
-      labPendingTitle: "Материалы появятся позже",
+      labProtectedTitle: "Доступ по паролю",
+      labLoginSub: "Материалы лабораторных работ доступны студентам курса. Введите пароль, который сообщил преподаватель.",
+      labPasswordPlaceholder: "Пароль",
+      labSubmit: "Войти",
+      labCancel: "Отмена",
+      labClose: "Закрыть",
+      labRetry: "Повторить",
+      labChecking: "Проверяем пароль…",
+      labLoading: "Загружаем лабораторную… Если сервер «спал», это может занять до минуты.",
+      labWrongPassword: "Неверный пароль.",
+      labSessionExpired: "Сеанс истёк. Введите пароль ещё раз.",
+      labTooMany: function(min){ return "Слишком много неверных попыток. Повторите через "+min+" мин."; },
+      labNotConfigured: "Лабораторные пока не подключены на сервере. Сообщите преподавателю.",
+      labNetwork: "Нет связи с сервером. Проверьте интернет и повторите.",
+      labServerErr: "Не удалось получить лабораторную. Попробуйте позже.",
+      labNone: "Лабораторная работа к этой неделе пока не размещена.",
+      labOpen: "Открыть",
+      labDownload: "Скачать",
       startLead: "Три режима: полный тест по всему курсу или один из двух рубежных контролей (по 30 вопросов на каждый, распределены поровну между неделями). По итогам — уровень владения и список недель с рекомендованными лабораторными работами.",
       fullTitle: "Весь курс — 30 вопросов",
       fullDesc: "По всем 15 неделям курса",
@@ -520,7 +602,24 @@
       pageTitle: "АКТ біліктілік деңгейін тексеру тесті",
       sidebarTitle: "Зертханалық жұмыстар",
       sidebarHint: "Курс апталары бойынша",
-      labPendingTitle: "Материалдар кейінірек қосылады",
+      labProtectedTitle: "Құпиясөз арқылы кіру",
+      labLoginSub: "Зертханалық жұмыстар материалдары курс студенттеріне қолжетімді. Оқытушы хабарлаған құпиясөзді енгізіңіз.",
+      labPasswordPlaceholder: "Құпиясөз",
+      labSubmit: "Кіру",
+      labCancel: "Бас тарту",
+      labClose: "Жабу",
+      labRetry: "Қайталау",
+      labChecking: "Құпиясөз тексерілуде…",
+      labLoading: "Зертханалық жұмыс жүктелуде… Сервер «ұйықтап» тұрса, бір минутқа дейін созылуы мүмкін.",
+      labWrongPassword: "Құпиясөз қате.",
+      labSessionExpired: "Сеанс аяқталды. Құпиясөзді қайта енгізіңіз.",
+      labTooMany: function(min){ return "Қате әрекеттер тым көп. "+min+" мин кейін қайталаңыз."; },
+      labNotConfigured: "Зертханалық жұмыстар серверде әлі қосылмаған. Оқытушыға хабарлаңыз.",
+      labNetwork: "Сервермен байланыс жоқ. Интернетті тексеріп, қайталаңыз.",
+      labServerErr: "Зертханалық жұмысты алу мүмкін болмады. Кейінірек көріңіз.",
+      labNone: "Бұл аптаға зертханалық жұмыс әлі орналастырылмаған.",
+      labOpen: "Ашу",
+      labDownload: "Жүктеу",
       startLead: "Үш режим: барлық курс бойынша толық тест немесе екі аралық бақылаудың бірі (әрқайсысы 30 сұрақтан, апталар арасында тең бөлінген). Нәтиже бойынша — меңгеру деңгейі және ұсынылған зертханалық жұмыстары бар апталар тізімі.",
       fullTitle: "Барлық курс — 30 сұрақ",
       fullDesc: "Курстың барлық 15 аптасы бойынша",
@@ -582,7 +681,24 @@
       pageTitle: "ICT Proficiency Test",
       sidebarTitle: "Lab Assignments",
       sidebarHint: "By course week",
-      labPendingTitle: "Materials coming soon",
+      labProtectedTitle: "Password-protected",
+      labLoginSub: "Lab materials are available to students of the course. Enter the password given by your instructor.",
+      labPasswordPlaceholder: "Password",
+      labSubmit: "Sign in",
+      labCancel: "Cancel",
+      labClose: "Close",
+      labRetry: "Retry",
+      labChecking: "Checking the password…",
+      labLoading: "Loading the lab… If the server was asleep, this can take up to a minute.",
+      labWrongPassword: "Wrong password.",
+      labSessionExpired: "Your session has expired. Please enter the password again.",
+      labTooMany: function(min){ return "Too many wrong attempts. Try again in "+min+" min."; },
+      labNotConfigured: "Labs aren't set up on the server yet. Please tell your instructor.",
+      labNetwork: "Can't reach the server. Check your connection and try again.",
+      labServerErr: "Couldn't get the lab. Please try later.",
+      labNone: "No lab has been posted for this week yet.",
+      labOpen: "Open",
+      labDownload: "Download",
       startLead: "Three modes: a full test covering the whole course, or one of two milestone checks (30 questions each, split evenly across weeks). Results include your proficiency level and a list of weeks with recommended lab assignments.",
       fullTitle: "Full course — 30 questions",
       fullDesc: "Covers all 15 weeks of the course",
@@ -985,9 +1101,247 @@
     }catch(e){}
   }
 
-  // Ссылка на лабораторную неделю — если url ещё не задан, всё равно рисуем
-  // <a> с курсором и подсказкой, просто клик ничего не делает. Так вставка
-  // реальных ссылок в LAB_LINKS позже не потребует менять вёрстку.
+  // ===== Лабораторные работы по паролю =====
+  // Сами PDF на странице не хранятся: сервер проверяет пароль и отдаёт файл из
+  // приватного репозитория. Здесь только окно ввода пароля и открытие файла.
+  var LABS_LOGIN_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/labs/login");
+  var LABS_LIST_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/labs");
+  var LABS_FILE_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/labs/file");
+  var LABS_TOKEN_KEY = "ict_labs_token";
+  var labsToken = loadLabsToken();
+  var labsBlobs = {};   // «имя|версия» -> blob-ссылка, чтобы не качать файл повторно
+  var labWeek = null;
+  var labSeq = 0;       // номер текущей операции: устаревшие ответы игнорируются
+  var labOpener = null;
+
+  var labEls = {
+    modal: document.getElementById("lab-modal"),
+    title: document.getElementById("lab-modal-title"),
+    sub: document.getElementById("lab-modal-sub"),
+    form: document.getElementById("lab-login-form"),
+    pw: document.getElementById("lab-password"),
+    loginErr: document.getElementById("lab-login-error"),
+    submit: document.getElementById("lab-submit"),
+    cancel: document.getElementById("lab-cancel"),
+    busyText: document.getElementById("lab-busy-text"),
+    files: document.getElementById("lab-files"),
+    close: document.getElementById("lab-close"),
+    close2: document.getElementById("lab-close2"),
+    errText: document.getElementById("lab-error-text"),
+    retry: document.getElementById("lab-retry")
+  };
+
+  function loadLabsToken(){
+    try{
+      var raw = sessionStorage.getItem(LABS_TOKEN_KEY);
+      if(!raw) return null;
+      var o = JSON.parse(raw);
+      if(o && typeof o.t === "string" && o.exp > Date.now()+30000) return o;
+    }catch(e){}
+    return null;
+  }
+  function saveLabsToken(o){
+    labsToken = o;
+    try{ sessionStorage.setItem(LABS_TOKEN_KEY, JSON.stringify(o)); }catch(e){}
+  }
+  function clearLabsToken(){
+    labsToken = null;
+    try{ sessionStorage.removeItem(LABS_TOKEN_KEY); }catch(e){}
+    refreshLabLocks();
+  }
+  function labsAuthed(){ return !!labsToken && labsToken.exp > Date.now()+30000; }
+  function refreshLabLocks(){
+    var links = document.querySelectorAll("a[data-lab-week]");
+    for(var i=0;i<links.length;i++){
+      links[i].classList.toggle("lab-locked", !labsAuthed());
+    }
+  }
+  function labsAuthHeader(){ return {"Authorization": "Bearer "+labsToken.t}; }
+
+  // Ошибки наружу бросаются как {code: "..."}, чтобы показать понятный текст.
+  async function labsRequest(url, opts){
+    opts = opts || {};
+    var resp;
+    try{
+      resp = await fetch(url, {method: opts.method || "GET", headers: opts.headers || {}, body: opts.body});
+    }catch(e){ throw {code: "network"}; }
+    if(resp.status === 401) throw {code: opts.login ? "wrong_password" : "unauthorized"};
+    var j = {};
+    if(resp.status === 429 || resp.status === 503){
+      try{ j = await resp.json(); }catch(e){}
+    }
+    if(resp.status === 429) throw {code: "too_many", retryAfter: j.retryAfter || 0};
+    if(resp.status === 503) throw {code: j.error === "not_configured" ? "not_configured" : "server"};
+    if(!resp.ok) throw {code: "server"};
+    return resp;
+  }
+  async function labsLogin(pw){
+    var resp = await labsRequest(LABS_LOGIN_ENDPOINT, {
+      method: "POST", login: true,
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password: pw})
+    });
+    var j = await resp.json();
+    saveLabsToken({t: j.token, exp: j.expiresAt});
+    refreshLabLocks();
+  }
+  async function labsFetchList(){
+    var resp = await labsRequest(LABS_LIST_ENDPOINT, {headers: labsAuthHeader()});
+    var j = await resp.json();
+    return j.files || [];
+  }
+  // Файл скачиваем заранее — тогда «Открыть» это обычная ссылка, и браузер
+  // не блокирует её как всплывающее окно.
+  async function labsFetchBlob(f){
+    var key = f.name+"|"+f.v;
+    if(labsBlobs[key]) return labsBlobs[key];
+    var resp = await labsRequest(LABS_FILE_ENDPOINT+"?name="+encodeURIComponent(f.name), {headers: labsAuthHeader()});
+    var buf = await resp.arrayBuffer();
+    var url = URL.createObjectURL(new Blob([buf], {type: "application/pdf"}));
+    labsBlobs[key] = url;
+    return url;
+  }
+
+  function labPane(name){
+    ["login","busy","files","error"].forEach(function(n){
+      document.getElementById("lab-pane-"+n).classList.toggle("hidden", n !== name);
+    });
+  }
+  function labErrorText(err){
+    var t = T();
+    var code = err && err.code ? err.code : "server";
+    if(code === "network") return t.labNetwork;
+    if(code === "not_configured") return t.labNotConfigured;
+    if(code === "too_many") return t.labTooMany(Math.max(1, Math.ceil((err.retryAfter || 60)/60)));
+    return t.labServerErr;
+  }
+  function showLabLogin(msg){
+    labEls.sub.textContent = T().labLoginSub;
+    labEls.loginErr.textContent = msg || "";
+    labEls.loginErr.classList.toggle("hidden", !msg);
+    labEls.submit.disabled = false;
+    labPane("login");
+    labEls.pw.focus();
+  }
+  function renderLabFiles(items){
+    var t = T();
+    labEls.sub.textContent = "";
+    labEls.files.innerHTML = "";
+    if(!items.length){
+      var empty = document.createElement("div");
+      empty.className = "stats-empty";
+      empty.textContent = t.labNone;
+      labEls.files.appendChild(empty);
+    }
+    items.forEach(function(it){
+      var row = document.createElement("div");
+      row.className = "lab-file";
+      var nm = document.createElement("div");
+      nm.className = "lab-file-name";
+      nm.textContent = it.f.title;
+      var btns = document.createElement("div");
+      btns.className = "lab-file-btns";
+      var open = document.createElement("a");
+      open.className = "lab-btn primary";
+      open.href = it.url;
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.textContent = t.labOpen;
+      var dl = document.createElement("a");
+      dl.className = "lab-btn";
+      dl.href = it.url;
+      dl.download = it.f.name;
+      dl.textContent = t.labDownload;
+      btns.appendChild(open);
+      btns.appendChild(dl);
+      row.appendChild(nm);
+      row.appendChild(btns);
+      labEls.files.appendChild(row);
+    });
+    labPane("files");
+    labEls.close.focus();
+  }
+  async function showLabForWeek(){
+    var seq = ++labSeq;
+    var t = T();
+    if(!labsAuthed()){ showLabLogin(""); return; }
+    labEls.sub.textContent = "";
+    labEls.busyText.textContent = t.labLoading;
+    labPane("busy");
+    try{
+      var files = (await labsFetchList()).filter(function(f){ return f.week === labWeek; });
+      if(seq !== labSeq) return;
+      if(!files.length){ renderLabFiles([]); return; }
+      var urls = await Promise.all(files.map(labsFetchBlob));
+      if(seq !== labSeq) return;
+      renderLabFiles(files.map(function(f, i){ return {f: f, url: urls[i]}; }));
+    }catch(err){
+      if(seq !== labSeq) return;
+      if(err && err.code === "unauthorized"){
+        clearLabsToken();
+        showLabLogin(t.labSessionExpired);
+        return;
+      }
+      labEls.errText.textContent = labErrorText(err);
+      labPane("error");
+    }
+  }
+  function openLabModal(week){
+    var t = T();
+    labWeek = week;
+    labOpener = document.activeElement;
+    labEls.title.textContent = t.week+" "+week+" — "+WEEK_TOPICS[week][currentLang];
+    labEls.pw.placeholder = t.labPasswordPlaceholder;
+    labEls.submit.textContent = t.labSubmit;
+    labEls.cancel.textContent = t.labCancel;
+    labEls.close.textContent = t.labClose;
+    labEls.close2.textContent = t.labClose;
+    labEls.retry.textContent = t.labRetry;
+    labEls.modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    showLabForWeek();
+  }
+  function closeLabModal(){
+    labSeq++;
+    labEls.modal.classList.add("hidden");
+    labEls.pw.value = "";
+    document.body.style.overflow = "";
+    if(labOpener && labOpener.focus){ try{ labOpener.focus(); }catch(e){} }
+  }
+  labEls.form.onsubmit = async function(ev){
+    ev.preventDefault();
+    var pw = labEls.pw.value;
+    if(!pw){ labEls.pw.focus(); return; }
+    var t = T();
+    labEls.submit.disabled = true;
+    labEls.busyText.textContent = t.labChecking;
+    labPane("busy");
+    var seq = ++labSeq;
+    try{
+      await labsLogin(pw);
+      labEls.pw.value = "";
+      if(seq !== labSeq) return;  // окно закрыли, пока ждали ответ
+      showLabForWeek();
+    }catch(err){
+      if(seq !== labSeq) return;
+      var wrong = !!(err && err.code === "wrong_password");
+      showLabLogin(wrong ? t.labWrongPassword : labErrorText(err));
+      if(wrong) labEls.pw.select();
+    }
+  };
+  labEls.cancel.onclick = closeLabModal;
+  labEls.close.onclick = closeLabModal;
+  labEls.close2.onclick = closeLabModal;
+  labEls.retry.onclick = showLabForWeek;
+  labEls.modal.addEventListener("mousedown", function(ev){
+    if(ev.target === labEls.modal) closeLabModal();
+  });
+  document.addEventListener("keydown", function(ev){
+    if(ev.key === "Escape" && !labEls.modal.classList.contains("hidden")) closeLabModal();
+  });
+
+  // Ссылка на лабораторную недели. Если для недели задан внешний url в LAB_LINKS —
+  // обычная ссылка; иначе клик открывает окно с паролем и PDF с сервера.
   function makeLabLink(week, extraClass){
     var lab = LAB_LINKS[week];
     var a = document.createElement("a");
@@ -999,10 +1353,11 @@
       a.textContent = lab.title || WEEK_TOPICS[week][currentLang];
     } else {
       a.href = "#";
-      a.classList.add("sidebar-pending");
-      a.title = T().labPendingTitle;
+      a.setAttribute("data-lab-week", week);
+      a.title = T().labProtectedTitle;
       a.textContent = (lab && lab.title) || WEEK_TOPICS[week][currentLang];
-      a.onclick = function(ev){ ev.preventDefault(); };
+      if(!labsAuthed()) a.classList.add("lab-locked");
+      a.onclick = function(ev){ ev.preventDefault(); openLabModal(week); };
     }
     return a;
   }
