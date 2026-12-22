@@ -151,6 +151,7 @@
     flex:0 0 auto;width:24px;height:24px;border-radius:50%;background:var(--border);
     display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;
   }
+  .option-btn.chosen{border-color:var(--accent);background:var(--accent-soft);}
   .option-btn.correct{border-color:var(--success);background:var(--success-soft);}
   .option-btn.correct .opt-letter{background:var(--success);color:#fff;}
   .option-btn.incorrect{border-color:var(--danger);background:var(--danger-soft);}
@@ -481,6 +482,7 @@
 
   // Адрес сервера задан один раз здесь — менять нужно только эту строку.
   var ENDPOINT = "https://ict-quiz-backend.onrender.com/api/generate-questions";
+  var EXAM_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/exam/");
   var TRACK_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/track-result");
   var STATS_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/stats");
   var EXPORT_ENDPOINT = ENDPOINT.replace(/\/api\/generate-questions$/, "/api/export");
@@ -589,6 +591,10 @@
       modeNames: { full:"Весь курс", rk1:"1 рубежный контроль", rk2:"2 рубежный контроль", week:"По одной неделе" },
       statsAttempts: function(n){ return n+" попыт."; },
       statsMentions: function(n){ return n+" раз"; },
+      examNoReview: "Рубежный контроль оценивается, поэтому правильные ответы не показываются. Повторите недели из списка выше.",
+      examSending: "Отправляю ответы…",
+      examSendErr: "Не удалось отправить ответы. Они сохранены на этой странице: не закрывайте её и нажмите кнопку ещё раз.",
+      examExpired: "Время теста истекло, ответы не приняты. Обратитесь к преподавателю.",
       reviewTitle: "Комментарии к неправильным ответам",
       reviewYourAnswer: "Твой ответ:",
       reviewCorrectAnswer: "Правильный ответ:",
@@ -668,6 +674,10 @@
       modeNames: { full:"Барлық курс", rk1:"1-аралық бақылау", rk2:"2-аралық бақылау", week:"Бір апта бойынша" },
       statsAttempts: function(n){ return n+" әрекет"; },
       statsMentions: function(n){ return n+" рет"; },
+      examNoReview: "Аралық бақылау бағаланады, сондықтан дұрыс жауаптар көрсетілмейді. Жоғарыдағы тізімдегі апталарды қайталаңыз.",
+      examSending: "Жауаптар жіберілуде…",
+      examSendErr: "Жауаптарды жіберу мүмкін болмады. Олар осы бетте сақталған: бетті жаппай, батырманы қайта басыңыз.",
+      examExpired: "Тест уақыты аяқталды, жауаптар қабылданбады. Оқытушыға хабарласыңыз.",
       reviewTitle: "Қате жауаптарға түсініктемелер",
       reviewYourAnswer: "Сенің жауабың:",
       reviewCorrectAnswer: "Дұрыс жауап:",
@@ -747,6 +757,10 @@
       modeNames: { full:"Full course", rk1:"Midterm check 1", rk2:"Midterm check 2", week:"Single week" },
       statsAttempts: function(n){ return n+" attempt(s)"; },
       statsMentions: function(n){ return n+"x"; },
+      examNoReview: "This midterm is graded, so correct answers are not shown. Review the weeks listed above.",
+      examSending: "Submitting your answers…",
+      examSendErr: "Your answers could not be sent. They are still on this page: keep it open and press the button again.",
+      examExpired: "The test time has expired and the answers were not accepted. Please contact your teacher.",
       reviewTitle: "Comments on incorrect answers",
       reviewYourAnswer: "Your answer:",
       reviewCorrectAnswer: "Correct answer:",
@@ -796,7 +810,7 @@
   }
 
   var abortCtl = null;
-  var state = { modeConfig:null, questions:[], current:0, answers:[], results:null, statsData:null, studentName:"" };
+  var state = { modeConfig:null, questions:[], current:0, answers:[], results:null, statsData:null, studentName:"", exam:null };
 
   function shuffle(arr){
     var a = arr.slice();
@@ -968,12 +982,62 @@
     els.errorActions.appendChild(backBtn);
   }
 
+  // Рубежный из банка: ключей на странице нет, оценивает сервер.
+  // ready:false — банк ещё не готов, тогда тест создаётся по-старому.
+  async function examPost(path, body, signal){
+    var resp;
+    try{
+      resp = await fetch(EXAM_ENDPOINT+path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), signal:signal});
+    }catch(e){
+      if(e && e.name==="AbortError") throw {code:"cancelled"};
+      throw {code:"network_error"};
+    }
+    var j = {};
+    try{ j = await resp.json(); }catch(e2){}
+    if(!resp.ok) throw {code:"http_error", status:resp.status, message:j.message};
+    return j;
+  }
+  function startExam(signal, mode){
+    return examPost("start", {mode:mode, lang:currentLang, studentName:state.studentName}, signal).catch(function(e){
+      if(e.status===404) return {ready:false}; // сервер ещё не обновился
+      throw e;
+    });
+  }
+  async function finishExam(){
+    var ex = state.exam;
+    if(ex.sending) return;
+    ex.sending = true; ex.error = "";
+    renderQuestion();
+    try{
+      var r = await examPost("finish", {sessionId:ex.id, answers:state.answers});
+      state.results = {
+        byWeek: r.byWeek.sort(function(a,b){ return a.percent-b.percent || a.week-b.week; }),
+        overallPercent: r.percent, grade: gradeFor(r.percent), totalCorrect: r.correct, totalQ: r.total, finishedAt: new Date()
+      };
+      showView("results");
+      renderResults();
+    }catch(err){
+      ex.error = err.status===410 ? "examExpired" : "examSendErr";
+      ex.sending = false;
+      renderQuestion();
+    }
+  }
+
   async function startTest(cfg){
     state.modeConfig = cfg;
+    state.exam = null;
     showView("loading");
     loadingState("generating");
     abortCtl = new AbortController();
     try{
+      if(cfg===TEST_MODES.rk1 || cfg===TEST_MODES.rk2){
+        var ex = await startExam(abortCtl.signal, cfg===TEST_MODES.rk1 ? "rk1" : "rk2");
+        if(ex.ready){
+          state.exam = { id: ex.sessionId, sending: false, error: "" };
+          finalizeQuestions(ex.questions);
+          return;
+        }
+      }
       var llmQs = await generateLLMQuestions(abortCtl.signal, cfg);
       if(llmQs.length < Math.max(5, Math.floor(cfg.totalQuestions/2))){ throw {code:"invalid_json"}; }
       finalizeQuestions(shuffle(llmQs));
@@ -1011,7 +1075,7 @@
     q.options.forEach(function(opt, idx){
       var btn = document.createElement("button");
       btn.className = "option-btn";
-      btn.disabled = answered!==null;
+      btn.disabled = state.exam ? state.exam.sending : answered!==null;
       var letterSpan = document.createElement("span");
       letterSpan.className = "opt-letter";
       letterSpan.textContent = t.letters[idx];
@@ -1020,7 +1084,9 @@
       textSpan.textContent = opt;
       btn.appendChild(letterSpan);
       btn.appendChild(textSpan);
-      if(answered!==null){
+      if(state.exam){
+        if(idx===answered) btn.classList.add("chosen");
+      } else if(answered!==null){
         if(idx===q.correct_index) btn.classList.add("correct");
         else if(idx===answered) btn.classList.add("incorrect");
       }
@@ -1028,6 +1094,16 @@
       els.optionsWrap.appendChild(btn);
     });
 
+    if(state.exam){
+      var note = state.exam.sending ? t.examSending : (state.exam.error ? t[state.exam.error] : "");
+      els.explanationBox.className = "explanation " + (state.exam.error ? "no" : "") + (note ? "" : " hidden");
+      els.explanationBox.textContent = note;
+      els.nextBtn.classList.toggle("hidden", answered===null);
+      els.nextBtn.disabled = state.exam.sending;
+      els.nextBtn.textContent = (state.current===total-1) ? t.finishBtn : t.nextBtn;
+      return;
+    }
+    els.nextBtn.disabled = false;
     if(answered!==null){
       var wasCorrect = answered===q.correct_index;
       els.explanationBox.classList.remove("hidden");
@@ -1042,7 +1118,7 @@
   }
 
   function selectOption(idx){
-    if(state.answers[state.current]!==null) return;
+    if(state.answers[state.current]!==null && !state.exam) return;
     state.answers[state.current] = idx;
     renderQuestion();
   }
@@ -1068,6 +1144,7 @@
   function barClass(p){ return p<40 ? "bar-low" : (p<70 ? "bar-mid" : "bar-good"); }
 
   function finishTest(){
+    if(state.exam){ finishExam(); return; }
     computeResults();
     showView("results");
     renderResults();
@@ -1420,6 +1497,13 @@
     }
 
     els.reviewWrap.innerHTML = "";
+    if(state.exam){
+      var pe = document.createElement("p");
+      pe.className = "review-empty";
+      pe.textContent = t.examNoReview;
+      els.reviewWrap.appendChild(pe);
+      return;
+    }
     var wrongIdx = [];
     state.questions.forEach(function(q, i){
       if(state.answers[i] !== q.correct_index) wrongIdx.push(i);

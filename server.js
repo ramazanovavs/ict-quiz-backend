@@ -148,7 +148,7 @@ function distributeDifficulty(counts) {
   return result;
 }
 
-function buildPrompt(weeksWithCounts, lang) {
+function buildPrompt(weeksWithCounts, lang, notes) {
   const total = weeksWithCounts.reduce((s, w) => s + w.count, 0);
   const langName = LANG_NAMES[lang] || LANG_NAMES.ru;
   const weeksBlock = weeksWithCounts
@@ -179,14 +179,17 @@ ${weeksBlock}
 - Вопросы "medium" и "hard" НЕ начинай с «Что такое…», «Что означает…», «Для чего используется…», «Какая функция…». Начинай с ситуации, данных или задачи.
 - Не выдавай лёгкий вопрос за сложный: длинная формулировка сама по себе не делает вопрос сложным.
 - Неверные варианты должны быть правдоподобными и отражать типичные ошибки студентов (перепутанные понятия, пропущенный шаг расчёта, частично верный ответ). Никаких шуточных или явно лишних вариантов.
-- Все 4 варианта — одного типа, близкие по длине и подробности. Верный вариант не должен быть самым длинным или самым точным на вид.
+- Все 4 варианта — одного типа, близкие по длине и подробности. Верный вариант не должен быть самым длинным или самым точным на вид: если он вышел длиннее, сократи его или уточни неверные.
+- Каждый неверный вариант должен относиться к той же ситуации и теме, чтобы его мог выбрать студент с пробелом в знаниях. Недопустимы варианты вроде «подключить принтер к видеовыходу».
+- Вопрос не должен решаться одним здравым смыслом («собрать отзывы пользователей», «проверить источник»): нужен конкретный термин, механизм, настройка или различие между технологиями.
+- Пиши только на языке теста, без слов другого языка (кроме принятых технических терминов и команд).
 - Не используй варианты «Все перечисленные», «Ни один из вариантов», «А и Б»: порядок вариантов может меняться. По той же причине не ссылайся в объяснении на букву или номер варианта.
 - Не используй подсказки в тексте вопроса и слова «всегда», «никогда», выдающие неверный вариант.
 - Каждый вопрос проверяет отдельное понятие: не повторяй одно и то же понятие или одну и ту же ситуацию в тесте.
 - Не спрашивай о том, что зависит от версии программы, текущих цен или дат, и о спорных фактах.
 - Для расчётных вопросов сначала реши задачу сам и проверь результат обратным действием; в "explanation" покажи ход решения.
 
-Правила:
+${notes ? `Дополнительно:\n${notes}\n\n` : ''}Правила:
 ${langRule}
 2. Указанный материал из силлабуса — отправная точка, а не жёсткая граница: можно расширять его смежными понятиями по теме недели, но не уходи в тему другой недели.
 3. Если у недели указана «Подтема» — обязательно распредели вопросы этой недели между заглавной темой и подтемой (не задавай все вопросы недели только по заглавной теме, игнорируя подтему).
@@ -356,6 +359,13 @@ async function logResult(payload) {
 
 app.post('/api/track-result', async (req, res) => {
   const b = req.body || {};
+  // Когда рубежный идёт из банка, результат пишет только сам сервер
+  // (/api/exam/finish): присланные браузером проценты не принимаем.
+  if (b.mode === 'rk1' || b.mode === 'rk2') {
+    let ready = true; // при сбое базы безопаснее не записать
+    try { ready = await bank.examReady(b.mode, LANGS.includes(b.lang) ? b.lang : 'ru'); } catch (e) { ready = !e.missing; }
+    if (ready) return res.status(409).json({ error: 'exam_server_only' });
+  }
   const payload = {
     student_name: typeof b.studentName === 'string' ? b.studentName.trim().slice(0, 200) || null : null,
     mode: typeof b.mode === 'string' ? b.mode : 'unknown',
@@ -569,13 +579,20 @@ app.get('/api/export', async (req, res) => {
 // Лабораторные работы по паролю (PDF из приватного репозитория GitHub), см. labs.js
 require('./labs')(app);
 
+// Банк вопросов и рубежный контроль на оценку, см. bank.js
+const bank = require('./bank')(app, {
+  LANGS, LANG_NAMES, WEEK_TOPICS, buildPrompt, validateQuestions, extractJson, buildModelRequest,
+  distributeCounts, distributeDifficulty, shuffled, logResult
+});
+
 app.get('/', (req, res) => {
   res.json({
     ok: true,
     service: 'ict-quiz-backend',
     endpoints: [
       'GET /health', 'POST /api/generate-questions', 'POST /api/track-result', 'GET /api/stats', 'GET /api/export',
-      'POST /api/labs/login', 'GET /api/labs', 'GET /api/labs/file'
+      'POST /api/labs/login', 'GET /api/labs', 'GET /api/labs/file',
+      'POST /api/exam/start', 'POST /api/exam/finish', 'POST /api/bank/login', 'GET /api/bank'
     ]
   });
 });
