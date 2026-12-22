@@ -29,7 +29,8 @@
 | Переменная | Обязательна | Назначение |
 |---|---|---|
 | `OPENAI_API_KEY` | да | ключ OpenAI |
-| `OPENAI_MODEL` | нет | модель, по умолчанию `gpt-4o-mini` |
+| `OPENAI_MODEL` | нет | модель, по умолчанию `gpt-4o-mini`; например `gpt-6-luna` |
+| `OPENAI_REASONING_EFFORT` | нет | глубина рассуждений для моделей GPT-5/GPT-6 (`low`, `medium`, `high`), по умолчанию `medium`; `low` быстрее |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | для статистики | адрес проекта (только `https://…supabase.co`) и ключ `service_role`; таблица `ict_test_results` |
 | `ALLOWED_ORIGIN` | рекомендуется | адрес страницы теста, например `https://ramazanovavs.github.io`; по умолчанию принимается любой |
 | `LABS_PASSWORD` | для лабораторных | общий пароль студентов (лучше 12+ символов) |
