@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Банк вопросов ИКТ</title>
+<style>
+  :root{--bg:#F5F6F3;--surface:#fff;--border:#DFE3DE;--ink:#16262A;--soft:#55625D;--accent:#2F6F63;--accent-soft:#E3EFEC;--ok:#23734A;--danger:#B23A2E;--danger-soft:#FBEAE7}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  main{max-width:980px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:22px;margin:0 0 16px} h2{font-size:17px;margin:0 0 10px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:16px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button,select,input{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--ink)}
+  button{cursor:pointer} button:disabled{opacity:.5;cursor:default}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.bad{color:var(--danger);border-color:var(--danger)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .scroll{overflow-x:auto} table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left} td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .hidden{display:none!important} .soft{color:var(--soft);font-size:14px} .err{background:var(--danger-soft);color:var(--danger);padding:10px 12px;border-radius:8px;margin-bottom:16px}
+  .ready{color:var(--ok);font-weight:600}
+  .q{border-top:1px solid var(--border);padding:14px 0} .q p{margin:4px 0 8px;font-weight:600}
+  .q ol{margin:0 0 8px;padding-left:24px} .q li.right{color:var(--ok);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Банк вопросов ИКТ</h1>
+  <div id="err" class="err hidden" role="alert"></div>
+
+  <form id="login" class="card">
+    <h2>Вход преподавателя</h2>
+    <div class="row"><input id="pw" type="password" autocomplete="current-password" aria-label="Пароль преподавателя" placeholder="Пароль" required><button class="primary">Войти</button></div>
+  </form>
+
+  <div id="app" class="hidden">
+    <section class="card">
+      <div class="row">
+        <label>Язык: <select id="lang"><option value="ru">русский</option><option value="kk">казахский</option><option value="en">английский</option></select></label>
+        <button id="fill" class="primary">Заполнить банк</button>
+        <button id="stop" class="hidden">Остановить</button>
+        <button id="xls">Скачать Excel</button>
+      </div>
+      <p id="progress" class="soft" aria-live="polite"></p>
+      <p id="ready"></p>
+      <div class="scroll"><table><thead><tr><th>Неделя</th><th class="n">Одобрено</th><th class="n">Ждут проверки</th><th></th></tr></thead><tbody id="weeks"></tbody></table></div>
+      <p class="soft" id="legend"></p>
+    </section>
+    <section id="review" class="card hidden">
+      <div class="row"><h2 id="rtitle" style="margin:0"></h2>
+        <label><input type="checkbox" id="onlynew" checked style="width:auto"> только непроверенные</label>
+        <button id="all">Одобрить все показанные</button></div>
+      <div id="list"></div>
+    </section>
+  </div>
+</main>
+<script>
+(function(){
+  var API = "https://ict-quiz-backend.onrender.com/api/bank";
+  var $ = function(id){ return document.getElementById(id); };
+  var token = "", bank = null, week = null, qs = [], filling = false;
+  var LV = {easy:"лёгкий", medium:"средний", hard:"сложный"};
+  try{ token = sessionStorage.getItem("ictBank") || ""; }catch(e){}
+
+  function showErr(m){ $("err").textContent = m || ""; $("err").classList.toggle("hidden", !m); }
+  async function api(path, body, raw){
+    var r;
+    try{
+      r = await fetch(API+path, {method: body ? "POST" : "GET", headers: Object.assign({Authorization:"Bearer "+token}, body ? {"Content-Type":"application/json"} : {}), body: body ? JSON.stringify(body) : undefined});
+    }catch(e){ throw new Error("Нет связи с сервером. Если он «спал», подождите минуту и повторите."); }
+    if(raw && r.ok) return r.blob();
+    var j = {}; try{ j = await r.json(); }catch(e){}
+    if(r.status===401 && path!=="/login"){ logout(); throw new Error("Сеанс закончился, войдите снова."); }
+    if(!r.ok) throw new Error(j.message || "Ошибка сервера "+r.status);
+    return j;
+  }
+  function logout(){ token=""; try{ sessionStorage.removeItem("ictBank"); }catch(e){} $("app").classList.add("hidden"); $("login").classList.remove("hidden"); }
+  function guard(fn){ return async function(ev){ if(ev && ev.preventDefault) ev.preventDefault(); showErr(""); try{ await fn(ev); }catch(e){ showErr(e.message); } }; }
+  function el(tag, text, cls){ var x=document.createElement(tag); if(text!=null) x.textContent=text; if(cls) x.className=cls; return x; }
+  function sum(o){ return o.easy+o.medium+o.hard; }
+  function cell(o){ return sum(o)+" ("+o.easy+" / "+o.medium+" / "+o.hard+")"; }
+
+  async function load(){
+    var lang = $("lang").value;
+    var b = await api("?lang="+lang);
+    if(lang !== $("lang").value) return;
+    bank = b;
+    $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+    var m = bank.minimum;
+    $("ready").innerHTML = "";
+    [["rk1","1 рубежный"],["rk2","2 рубежный"]].forEach(function(x){
+      $("ready").appendChild(el("span", x[1]+": "+(bank.ready[x[0]] ? "идёт из банка, на оценку. " : "пока создаётся моделью, на оценку не готов. "), bank.ready[x[0]] ? "ready" : "soft"));
+    });
+    $("legend").textContent = "В скобках: лёгкие / средние / сложные. Цель на неделю: "+cell(bank.target)+". Для запуска рубежного в каждой его неделе нужно одобрить минимум "+m.easy+" / "+m.medium+" / "+m.hard+".";
+    $("weeks").innerHTML = "";
+    bank.weeks.forEach(function(w){
+      var tr = el("tr");
+      tr.appendChild(el("td", w.week+". "+w.topic));
+      tr.appendChild(el("td", cell(w.approved), "n"));
+      tr.appendChild(el("td", cell(w["new"]), "n"));
+      var td = el("td"), b = el("button","Проверить");
+      b.setAttribute("aria-label","Проверить вопросы недели "+w.week);
+      b.onclick = guard(async function(){ await openWeek(w.week); $("review").scrollIntoView(); });
+      td.appendChild(b); tr.appendChild(td); $("weeks").appendChild(tr);
+    });
+  }
+  async function openWeek(w){
+    qs = await api("/questions?lang="+$("lang").value+"&week="+w);
+    week = w; renderQs();
+  }
+  function shown(){ return qs.filter(function(q){ return !$("onlynew").checked || q.status==="new"; }); }
+  async function setStatus(ids, status){
+    await api("/status", {ids:ids, status:status});
+    qs.forEach(function(q){ if(ids.indexOf(q.id)!==-1) q.status = status; });
+    qs = qs.filter(function(q){ return q.status!=="rejected"; });
+    renderQs(); await load();
+  }
+  function renderQs(){
+    var list = shown();
+    $("review").classList.remove("hidden");
+    $("rtitle").textContent = "Неделя "+week+": показано "+list.length;
+    $("all").disabled = !list.some(function(q){ return q.status==="new"; });
+    $("list").innerHTML = "";
+    if(!list.length) $("list").appendChild(el("p","Здесь пока нет вопросов для проверки.","soft"));
+    list.forEach(function(q){
+      var d = el("div",null,"q");
+      d.appendChild(el("span","№"+q.id+" · "+LV[q.difficulty]+(q.source==="calc"?" · посчитан программой":"")+(q.status==="approved"?" · одобрен":""),"soft"));
+      d.appendChild(el("p",q.question));
+      var ol = el("ol");
+      q.options.forEach(function(o,i){ ol.appendChild(el("li", o+(i===q.correct_index?" ✓":""), i===q.correct_index?"right":"")); });
+      d.appendChild(ol); d.appendChild(el("div",q.explanation,"soft"));
+      var r = el("div",null,"row"); r.style.marginTop="8px";
+      if(q.status==="new"){ var ok = el("button","Одобрить"); ok.onclick = guard(function(){ return setStatus([q.id],"approved"); }); r.appendChild(ok); }
+      var no = el("button","Убрать","bad"); no.onclick = guard(function(){ return setStatus([q.id],"rejected"); }); r.appendChild(no);
+      d.appendChild(r); $("list").appendChild(d);
+    });
+  }
+
+  $("login").onsubmit = guard(async function(){
+    var j = await api("/login",{password:$("pw").value});
+    token = j.token; $("pw").value=""; try{ sessionStorage.setItem("ictBank",token); }catch(e){}
+    await load();
+  });
+  $("lang").onchange = guard(async function(){ $("review").classList.add("hidden"); await load(); });
+  $("onlynew").onchange = renderQs;
+  $("all").onclick = guard(function(){ return setStatus(shown().filter(function(q){return q.status==="new";}).map(function(q){return q.id;}),"approved"); });
+  $("xls").onclick = guard(async function(){
+    var u = URL.createObjectURL(await api("/export?lang="+$("lang").value, null, true));
+    var a = el("a"); a.href=u; a.download="ICT_question_bank_"+$("lang").value+".xlsx"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 5000);
+  });
+  $("stop").onclick = function(){ filling=false; $("stop").disabled=true; $("progress").textContent="Останавливаю после текущих запросов…"; };
+  $("fill").onclick = guard(async function(){
+    var lang = $("lang").value, added=0, dropped=0, stuck=[], fatal=null;
+    var queue = bank.weeks.map(function(w){ return w.week; });
+    filling = true; $("fill").disabled = $("lang").disabled = true; $("stop").disabled=false; $("stop").classList.remove("hidden");
+    function say(){ if(filling) $("progress").textContent = "Не закрывайте страницу. Добавлено: "+added+", отсеяно проверкой: "+dropped+", недель в очереди: "+queue.length; }
+    say();
+    async function worker(){
+      while(filling && queue.length){
+        var w = queue.shift(), empty=0;
+        while(filling){
+          var r;
+          try{ r = await api("/fill",{lang:lang,week:w}); }
+          catch(e){ if(++empty>=3 || !token){ fatal=e; filling=false; } continue; }
+          added+=r.added; dropped+=r.dropped; say();
+          if(!r.remaining) break;
+          empty = r.added ? 0 : empty+1;
+          if(empty>=3){ stuck.push(w); break; }
+        }
+      }
+    }
+    await Promise.all([worker(),worker(),worker()]);
+    var stopped = !filling; filling=false;
+    $("fill").disabled = $("lang").disabled = false; $("stop").classList.add("hidden");
+    $("progress").textContent = (stopped ? "Остановлено" : "Готово")+". Добавлено: "+added+", отсеяно проверкой: "+dropped+"."+(stuck.length ? " Не заполнены до конца недели: "+stuck.join(", ")+". Запустите ещё раз." : "");
+    if(token) await load();
+    if(fatal) throw fatal;
+  });
+  window.addEventListener("beforeunload", function(e){ if(filling){ e.preventDefault(); e.returnValue=""; } });
+  if(token) guard(load)();
+})();
+</script>
+</body>
+</html>
