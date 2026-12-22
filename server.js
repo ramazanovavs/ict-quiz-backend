@@ -106,6 +106,48 @@ function splitDifficulty(n) {
   return { easy, medium, hard };
 }
 
+// Рубежные контроли и тест на весь курс: уровни считаются на ВЕСЬ тест, а не по
+// неделям (иначе при 2 вопросах на неделю сложные пропадают из-за округления).
+// 20% лёгких / 50% средних / 30% сложных: для 30 вопросов это 6 / 15 / 9.
+const EXAM_MIX = { easy: 0.2, medium: 0.5, hard: 0.3 };
+
+function shuffled(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Возвращает для каждой недели { easy, medium, hard }; сумма по неделе равна
+// counts[i], сумма по тесту — EXAM_MIX. Уровни раскладываются вперемежку, а недели
+// обходятся в случайном порядке, чтобы сложные доставались каждый раз разным темам.
+function distributeDifficulty(counts) {
+  if (counts.length === 1) return [splitDifficulty(counts[0])];
+  const total = counts.reduce((a, b) => a + b, 0);
+  const easy = Math.round(total * EXAM_MIX.easy);
+  const hard = Math.round(total * EXAM_MIX.hard);
+  const target = { easy, medium: total - easy - hard, hard };
+  const used = { easy: 0, medium: 0, hard: 0 };
+  const result = counts.map(() => ({ easy: 0, medium: 0, hard: 0 }));
+  const order = shuffled(counts.map((_, i) => i));
+  let placed = 0;
+  for (let round = 0; placed < total; round++) {
+    for (const i of order) {
+      if (round >= counts[i]) continue;
+      placed += 1;
+      // берём уровень, который сильнее всего отстаёт от своей доли
+      const level = ['medium', 'hard', 'easy']
+        .filter((l) => used[l] < target[l])
+        .sort((a, b) => (target[b] * placed / total - used[b]) - (target[a] * placed / total - used[a]))[0];
+      used[level] += 1;
+      result[i][level] += 1;
+    }
+  }
+  return result;
+}
+
 function buildPrompt(weeksWithCounts, lang) {
   const total = weeksWithCounts.reduce((s, w) => s + w.count, 0);
   const langName = LANG_NAMES[lang] || LANG_NAMES.ru;
@@ -121,10 +163,28 @@ function buildPrompt(weeksWithCounts, lang) {
 
 ${weeksBlock}
 
-Уровни сложности (используй как ориентир при составлении каждого вопроса):
-- "easy" (лёгкий) — прямое воспроизведение факта, термина или определения из материала.
-- "medium" (средний) — применение понятия к конкретной ситуации или рассуждение в один шаг.
-- "hard" (сложный) — многошаговое рассуждение, сравнение нескольких понятий между собой или разбор пограничного случая/исключения.
+Аудитория — студенты вуза. Тест должен проверять понимание, а не угадывание: вопрос, на который можно ответить без изучения курса, не подходит ни для одного уровня.
+
+Уровни сложности (соблюдай строго):
+- "easy" (лёгкий) — знание термина, факта или назначения из материала, но не общеизвестное. Нельзя спрашивать очевидное («Для чего нужен пароль?», «Что такое компьютер?»).
+- "medium" (средний) — применение знания: короткая ситуация, расчёт в 1–2 действия, выбор подходящего средства, определение причины неполадки.
+- "hard" (сложный) — рассуждение в 2–3 шага: ситуация с несколькими условиями, расчёт в несколько действий, поиск ошибки в решении или настройке, сравнение вариантов по нескольким критериям, исключение из правила. Ответ нельзя найти, просто вспомнив определение.
+
+Примеры уровня (это образцы сложности и стиля; не копируй их и не переделывай):
+- easy: «Какая нормальная форма требует, чтобы в каждой ячейке таблицы хранилось одно неделимое значение?» — 1НФ / 2НФ / 3НФ / НФ Бойса — Кодда. Верно: 1НФ.
+- medium: «Сотрудник открывает общий документ на сервере, но сохранить изменения не может; у коллег с тем же документом всё сохраняется. Какая причина наиболее вероятна?» — у его учётной записи есть право чтения, но нет права записи / на сервере закончилось место / документ повреждён / у сервера сменился IP-адрес. Верно: первый вариант.
+- hard: «Компьютеры с адресами 192.168.1.70 и 192.168.1.130 и маской 255.255.255.192 подключены к одному коммутатору без маршрутизатора и не видят друг друга. Почему?» — адреса принадлежат разным подсетям / адреса зарезервированы / маска недопустима для сети 192.168.1.0 / коммутатор не передаёт IP-пакеты. Верно: первый вариант (подсети .64 и .128).
+
+Требования к качеству:
+- Вопросы "medium" и "hard" НЕ начинай с «Что такое…», «Что означает…», «Для чего используется…», «Какая функция…». Начинай с ситуации, данных или задачи.
+- Не выдавай лёгкий вопрос за сложный: длинная формулировка сама по себе не делает вопрос сложным.
+- Неверные варианты должны быть правдоподобными и отражать типичные ошибки студентов (перепутанные понятия, пропущенный шаг расчёта, частично верный ответ). Никаких шуточных или явно лишних вариантов.
+- Все 4 варианта — одного типа, близкие по длине и подробности. Верный вариант не должен быть самым длинным или самым точным на вид.
+- Не используй варианты «Все перечисленные», «Ни один из вариантов», «А и Б»: порядок вариантов может меняться. По той же причине не ссылайся в объяснении на букву или номер варианта.
+- Не используй подсказки в тексте вопроса и слова «всегда», «никогда», выдающие неверный вариант.
+- Каждый вопрос проверяет отдельное понятие: не повторяй одно и то же понятие или одну и ту же ситуацию в тесте.
+- Не спрашивай о том, что зависит от версии программы, текущих цен или дат, и о спорных фактах.
+- Для расчётных вопросов сначала реши задачу сам и проверь результат обратным действием; в "explanation" покажи ход решения.
 
 Правила:
 ${langRule}
@@ -137,7 +197,7 @@ ${langRule}
 8. Прежде чем вернуть ответ, проверь для каждого вопроса, что среди 4 вариантов есть ровно один верный и он указан в correct_index, и что число вопросов по каждой неделе и по каждому уровню сложности точно совпадает с указанным.
 
 Верни ТОЛЬКО JSON-массив (без markdown, без пояснений вне JSON) из объектов строго такого вида:
-{"week": 1, "topic": "название темы недели", "difficulty": "easy", "question": "текст вопроса", "options": ["вариант1","вариант2","вариант3","вариант4"], "correct_index": 0, "explanation": "краткое объяснение правильного ответа в 1-2 предложениях"}`;
+{"week": 1, "topic": "название темы недели", "difficulty": "easy", "question": "текст вопроса", "options": ["вариант1","вариант2","вариант3","вариант4"], "correct_index": 0, "explanation": "краткое объяснение правильного ответа в 1-3 предложениях"}`;
 }
 
 // Сервер сам перепроверяет форму ответа модели и подставляет канонический топик
@@ -164,15 +224,19 @@ function validateQuestions(data, weeks, lang) {
         ALLOWED_DIFFICULTY.includes(q.difficulty) &&
         typeof q.explanation === 'string'
     )
-    .map((q) => ({
-      week: q.week,
-      topic: byWeek.get(q.week), // канонический топик из WEEK_TOPICS на нужном языке, не от модели
-      difficulty: q.difficulty,
-      question: q.question,
-      options: q.options,
-      correct_index: q.correct_index,
-      explanation: q.explanation
-    }));
+    .map((q) => {
+      // модель часто ставит верный ответ на одно и то же место — перемешиваем сами
+      const order = shuffled([0, 1, 2, 3]);
+      return {
+        week: q.week,
+        topic: byWeek.get(q.week), // канонический топик из WEEK_TOPICS на нужном языке, не от модели
+        difficulty: q.difficulty,
+        question: q.question,
+        options: order.map((k) => q.options[k]),
+        correct_index: order.indexOf(q.correct_index),
+        explanation: q.explanation
+      };
+    });
 }
 
 function extractJson(text) {
@@ -192,6 +256,20 @@ function extractJson(text) {
   throw new Error('Модель вернула невалидный JSON');
 }
 
+// Рассуждающие модели (gpt-5*, gpt-6*, o-серия) не принимают max_tokens и
+// temperature, а их скрытые рассуждения входят в лимит ответа — поэтому он выше.
+function buildModelRequest(model, prompt) {
+  const body = { model, messages: [{ role: 'user', content: prompt }] };
+  if (/^(gpt-[5-9]|o\d)/i.test(model)) {
+    body.max_completion_tokens = 40000;
+    body.reasoning_effort = process.env.OPENAI_REASONING_EFFORT || 'medium';
+  } else {
+    body.max_completion_tokens = 16000;
+    body.temperature = 0.7;
+  }
+  return body;
+}
+
 app.post('/api/generate-questions', async (req, res) => {
   try {
     const lang = LANGS.includes(req.body && req.body.lang) ? req.body.lang : 'ru';
@@ -202,7 +280,10 @@ app.post('/api/generate-questions', async (req, res) => {
     const totalQuestions = Number(req.body && req.body.totalQuestions)
       || requestedWeeks.length * (Number(req.body && req.body.perWeek) || 2);
     const counts = distributeCounts(requestedWeeks.length, totalQuestions);
-    const weeksWithCounts = requestedWeeks.map((w, i) => Object.assign({}, w, { count: counts[i], difficulty: splitDifficulty(counts[i]) }));
+    const levels = distributeDifficulty(counts);
+    const weeksWithCounts = requestedWeeks
+      .map((w, i) => Object.assign({}, w, { count: counts[i], difficulty: levels[i] }))
+      .filter((w) => w.count > 0);
 
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
@@ -210,7 +291,7 @@ app.post('/api/generate-questions', async (req, res) => {
         .status(500)
         .json({ error: 'server_misconfigured', message: 'OPENAI_API_KEY не задан на сервере (.env)' });
     }
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = (process.env.OPENAI_MODEL || '').trim() || 'gpt-4o-mini';
     const prompt = buildPrompt(weeksWithCounts, lang);
 
     const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -219,12 +300,7 @@ app.post('/api/generate-questions', async (req, res) => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
-        model,
-        temperature: 0.7,
-        max_tokens: 8000,
-        messages: [{ role: 'user', content: prompt }]
-      })
+      body: JSON.stringify(buildModelRequest(model, prompt))
     });
 
     if (!upstream.ok) {
