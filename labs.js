@@ -19,11 +19,15 @@
 //
 // Имя файла начинается с номера недели курса: 01_Системы_счисления.pdf,
 // lab3.pdf, «Лаб 12 — Презентации.pdf». На одну неделю можно положить несколько файлов.
+//
+// Казахские версии лежат рядом, в подпапке kk/ (имя тоже начинается с номера недели).
+// GET /api/labs?lang=kk отдаёт их; для недель без казахского файла — русский.
 
 const crypto = require('crypto');
 
 const WEEK_MIN = 1;
 const WEEK_MAX = 15;
+const KK_DIR = 'kk';
 const FAIL_WINDOW_MS = 15 * 60 * 1000;
 const FILE_CACHE_MAX_FILES = 8;
 const FILE_CACHE_MAX_BYTES = 40 * 1024 * 1024;
@@ -139,7 +143,7 @@ async function githubGet(c, path, accept) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 module.exports = function registerLabs(app, env = process.env) {
-  let listCache = null; // { key, at, items }
+  const listCache = new Map(); // «репозиторий|папка|ветка» -> { at, items }
   const fileCache = new Map(); // sha -> Buffer (порядок вставки = порядок давности)
   const inflight = new Map(); // sha -> Promise<Buffer>
   const fails = new Map(); // ip -> { n, since }
@@ -167,12 +171,13 @@ module.exports = function registerLabs(app, env = process.env) {
     }
   }
 
-  async function listFiles(c) {
-    const key = [c.repo, c.dir, c.branch].join('|');
+  async function listDir(c, dir) {
+    const key = [c.repo, dir, c.branch].join('|');
     const now = Date.now();
-    if (listCache && listCache.key === key && now - listCache.at < c.listTtlMs) return listCache.items;
+    const cached = listCache.get(key);
+    if (cached && now - cached.at < c.listTtlMs) return cached.items;
     try {
-      const resp = await githubGet(c, c.dir, 'application/vnd.github+json');
+      const resp = await githubGet(c, dir, 'application/vnd.github+json');
       const data = await resp.json();
       if (!Array.isArray(data)) throw new UpstreamError('not_found', 200);
       const items = [];
@@ -184,6 +189,7 @@ module.exports = function registerLabs(app, env = process.env) {
         items.push({
           week,
           name: e.name,
+          path: (dir ? dir + '/' : '') + e.name,
           title: e.name.replace(/\.pdf$/i, ''),
           size: e.size || 0,
           sha: String(e.sha || e.name)
@@ -191,16 +197,35 @@ module.exports = function registerLabs(app, env = process.env) {
       }
       // Внутри недели — по названию без «.pdf», чтобы «03_Сети» шло раньше «03_Сети_доп».
       items.sort((a, b) => a.week - b.week || a.title.localeCompare(b.title, 'ru', { numeric: true }));
-      listCache = { key, at: now, items };
+      listCache.set(key, { at: now, items });
       return items;
     } catch (e) {
       // GitHub временно недоступен — отдаём последний удачный список, если он есть.
-      if (listCache && listCache.key === key) {
+      if (cached) {
         console.warn('[labs] GitHub недоступен, использую прошлый список:', e.message);
-        return listCache.items;
+        return cached.items;
       }
       throw e;
     }
+  }
+
+  const listFiles = (c) => listDir(c, c.dir);
+
+  // Казахские файлы. Нет папки или GitHub не ответил — пустой список: студент получит русский файл.
+  async function listKk(c) {
+    try {
+      return await listDir(c, (c.dir ? c.dir + '/' : '') + KK_DIR);
+    } catch (e) {
+      if (!(e instanceof UpstreamError)) throw e;
+      if (e.kind !== 'not_found') console.warn('[labs] казахские файлы недоступны:', e.message);
+      return [];
+    }
+  }
+
+  async function listFor(c, lang) {
+    const [ru, kk] = await Promise.all([listFiles(c), lang === 'kk' ? listKk(c) : []]);
+    const have = new Set(kk.map((f) => f.week));
+    return kk.concat(ru.filter((f) => !have.has(f.week))).sort((a, b) => a.week - b.week);
   }
 
   function getPdf(c, item) {
@@ -212,8 +237,7 @@ module.exports = function registerLabs(app, env = process.env) {
     }
     if (inflight.has(item.sha)) return inflight.get(item.sha);
     const p = (async () => {
-      const path = (c.dir ? c.dir + '/' : '') + item.name;
-      const resp = await githubGet(c, path, 'application/vnd.github.raw+json');
+      const resp = await githubGet(c, item.path, 'application/vnd.github.raw+json');
       const buf = Buffer.from(await resp.arrayBuffer());
       if (buf.length > MAX_PDF_BYTES) throw new UpstreamError('too_big', 413);
       if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new UpstreamError('bad_file', 200);
@@ -283,7 +307,7 @@ module.exports = function registerLabs(app, env = process.env) {
 
   app.get('/api/labs', requireSession, async (req, res) => {
     try {
-      const items = await listFiles(req.labs);
+      const items = await listFor(req.labs, req.query.lang);
       res.json({
         files: items.map((f) => ({ week: f.week, name: f.name, title: f.title, size: f.size, v: f.sha.slice(0, 8) }))
       });
@@ -296,7 +320,7 @@ module.exports = function registerLabs(app, env = process.env) {
     try {
       const name = typeof req.query.name === 'string' ? req.query.name : '';
       // Отдаём только то, что есть в списке репозитория: произвольные пути исключены.
-      const item = (await listFiles(req.labs)).find((f) => f.name === name);
+      const item = (await listFor(req.labs, req.query.lang)).find((f) => f.name === name);
       if (!item) return res.status(404).json({ error: 'not_found' });
       const buf = await getPdf(req.labs, item);
       const ascii = item.name.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
