@@ -1263,7 +1263,7 @@
     refreshLabLocks();
   }
   async function labsFetchList(){
-    var resp = await labsRequest(LABS_LIST_ENDPOINT, {headers: labsAuthHeader()});
+    var resp = await labsRequest(LABS_LIST_ENDPOINT+"?lang="+currentLang, {headers: labsAuthHeader()});
     var j = await resp.json();
     return j.files || [];
   }
@@ -1272,7 +1272,7 @@
   async function labsFetchBlob(f){
     var key = f.name+"|"+f.v;
     if(labsBlobs[key]) return labsBlobs[key];
-    var resp = await labsRequest(LABS_FILE_ENDPOINT+"?name="+encodeURIComponent(f.name), {headers: labsAuthHeader()});
+    var resp = await labsRequest(LABS_FILE_ENDPOINT+"?lang="+currentLang+"&name="+encodeURIComponent(f.name), {headers: labsAuthHeader()});
     var buf = await resp.arrayBuffer();
     var url = URL.createObjectURL(new Blob([buf], {type: "application/pdf"}));
     labsBlobs[key] = url;
